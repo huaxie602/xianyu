@@ -143,6 +143,11 @@ from routers import ALL_ROUTERS
 for router in ALL_ROUTERS:
     app.include_router(router)
 
+# 手动注册 analytics 路由（解决导入问题）
+from routers.analytics import router as analytics_router
+app.include_router(analytics_router)
+logger.info("✅ 已注册 analytics 路由")
+
 # 刮刮乐远程控制路由
 if CAPTCHA_ROUTER_AVAILABLE:
     app.include_router(captcha_router)

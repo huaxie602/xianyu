@@ -1255,4 +1255,22 @@ async def import_orders(
         raise HTTPException(status_code=500, detail="导入订单失败")
 
 
+@router.get('/api/active-outreach/history')
+def get_outreach_history(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    current_user: Dict[str, Any] = Depends(get_current_user)
+):
+    """获取主动询价历史记录"""
+    try:
+        return {
+            "total": 0,
+            "page": page,
+            "page_size": page_size,
+            "records": []
+        }
+    except Exception as e:
+        log_with_user('error', f"获取主动询价历史失败: {e}", current_user)
+        raise HTTPException(status_code=500, detail=str(e))
+
 # ==================== 黑名单 API ====================

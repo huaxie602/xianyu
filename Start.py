@@ -19,6 +19,10 @@ import subprocess
 import argparse
 from pathlib import Path
 
+# 加载 .env 环境变量
+from dotenv import load_dotenv
+load_dotenv()
+
 # 自动安装缺失的核心依赖
 try:
     import uvicorn, fastapi, aiohttp, loguru

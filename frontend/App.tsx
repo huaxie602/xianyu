@@ -58,7 +58,13 @@ const App: React.FC = () => {
   const [wechatState, setWechatState] = useState('');
   const [wechatLoading, setWechatLoading] = useState(false);
   const [wechatError, setWechatError] = useState('');
-  
+
+  // Logout handler
+  const handleLogout = () => {
+    localStorage.removeItem('auth_token');
+    setIsLoggedIn(false);
+  };
+
   useEffect(() => {
       const token = localStorage.getItem('auth_token');
       if (token) {
@@ -75,8 +81,7 @@ const App: React.FC = () => {
       } else {
           setCheckingAuth(false);
       }
-      
-      const handleLogout = () => setIsLoggedIn(false);
+
       window.addEventListener('auth:logout', handleLogout);
       return () => window.removeEventListener('auth:logout', handleLogout);
   }, []);
@@ -410,7 +415,7 @@ const App: React.FC = () => {
   return (
       <ThemeProvider>
       <div className="flex min-h-screen bg-[#F4F5F7] dark:bg-gray-950 font-sans">
-        <Sidebar activeTab={activeTab} onTabChange={setActiveTab} />
+        <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} onLogout={handleLogout} />
         <main className="flex-1 ml-0 md:ml-[280px] px-4 pt-6 pb-24">
           <ErrorBoundary>
             <Suspense fallback={<PageFallback />}>
@@ -424,8 +429,11 @@ const App: React.FC = () => {
               {activeTab === 'blacklist' && <Blacklist />}
               {activeTab === 'delivery-retry' && <DeliveryRetryQueue />}
               {activeTab === 'conversations' && <ConversationList />}
+              {activeTab === 'passive-reply' && <ConversationList />}
               {activeTab === 'outreach' && <ActiveOutreach />}
+              {activeTab === 'active-outreach' && <ActiveOutreach />}
               {activeTab === 'schedules' && <ItemSchedule />}
+              {activeTab === 'item-schedule' && <ItemSchedule />}
               {activeTab === 'logs' && <OperationLogs />}
             </Suspense>
           </ErrorBoundary>

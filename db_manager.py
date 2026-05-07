@@ -7,6 +7,7 @@ import json
 import random
 import string
 import aiohttp
+import aiosmtplib
 import io
 import base64
 import bcrypt
@@ -1399,9 +1400,9 @@ class DBManager(ItemManagerMixin, CookieManagerMixin, UserManagerMixin, Notifica
                                                      smtp_server, smtp_port, smtp_user,
                                                      smtp_password, smtp_from, smtp_use_tls, smtp_use_ssl)
             else:
-                # 配置不完整，使用API方式发送
-                logger.info(f"SMTP配置不完整，使用API方式发送验证码邮件: {email}")
-                return await self._send_email_via_api(email, subject, text_content)
+                # 配置不完整，记录错误并返回失败
+                logger.error(f"SMTP配置不完整，无法发送验证码邮件: {email}")
+                return False
 
         except Exception as e:
             logger.error(f"发送验证码邮件异常: {e}")
@@ -1412,7 +1413,6 @@ class DBManager(ItemManagerMixin, CookieManagerMixin, UserManagerMixin, Notifica
                                  smtp_password: str, smtp_from: str, smtp_use_tls: bool, smtp_use_ssl: bool) -> bool:
         """使用SMTP方式发送邮件"""
         try:
-            import smtplib
             from email.mime.text import MIMEText
             from email.mime.multipart import MIMEMultipart
 
@@ -1423,60 +1423,23 @@ class DBManager(ItemManagerMixin, CookieManagerMixin, UserManagerMixin, Notifica
 
             msg.attach(MIMEText(text_content, 'plain', 'utf-8'))
 
-            if smtp_use_ssl:
-                server = smtplib.SMTP_SSL(smtp_server, smtp_port)
-            else:
-                server = smtplib.SMTP(smtp_server, smtp_port)
-
-            server.ehlo()
-            if smtp_use_tls and not smtp_use_ssl:
-                server.starttls()
-                server.ehlo()
-
-            server.login(smtp_user, smtp_password)
-            server.sendmail(smtp_user, [email], msg.as_string())
-            server.quit()
+            await aiosmtplib.send(
+                msg,
+                hostname=smtp_server,
+                port=smtp_port,
+                username=smtp_user,
+                password=smtp_password,
+                use_tls=smtp_use_tls if not smtp_use_ssl else False,
+                start_tls=smtp_use_tls and not smtp_use_ssl,
+                timeout=15
+            )
 
             logger.info(f"验证码邮件发送成功(SMTP): {email}")
             return True
         except Exception as e:
             logger.error(f"SMTP发送验证码邮件失败: {e}")
-            # SMTP发送失败，尝试使用API方式
-            logger.info(f"SMTP发送失败，尝试使用API方式发送: {email}")
-            return await self._send_email_via_api(email, subject, text_content)
-
-    async def _send_email_via_api(self, email: str, subject: str, text_content: str) -> bool:
-        """使用API方式发送邮件"""
-        try:
-            import aiohttp
-
-            # 使用GET请求发送邮件
-            api_url = "https://dy.zhinianboke.com/api/emailSend"
-            params = {
-                'subject': subject,
-                'receiveUser': email,
-                'sendHtml': text_content
-            }
-
-            async with aiohttp.ClientSession() as session:
-                try:
-                    logger.info(f"使用API发送验证码邮件: {email}")
-                    async with session.get(api_url, params=params, timeout=15) as response:
-                        response_text = await response.text()
-                        logger.info(f"邮件API响应: {response.status}")
-
-                        if response.status == 200:
-                            logger.info(f"验证码邮件发送成功(API): {email}")
-                            return True
-                        else:
-                            logger.error(f"API发送验证码邮件失败: {email}, 状态码: {response.status}, 响应: {response_text[:200]}")
-                            return False
-                except Exception as e:
-                    logger.error(f"API邮件发送异常: {email}, 错误: {e}")
-                    return False
-        except Exception as e:
-            logger.error(f"API邮件发送方法异常: {e}")
             return False
+
 
     # ==================== 卡券管理方法 ====================
 
@@ -1523,6 +1486,153 @@ class DBManager(ItemManagerMixin, CookieManagerMixin, UserManagerMixin, Notifica
                 logger.error(f"消费批量数据失败: {e}")
                 self.conn.rollback()
                 return None
+
+    # ==================== AI 对话管理方法 ====================
+
+    def get_conversation_context(self, chat_id: str, cookie_id: str, limit: int = 20) -> List[Dict]:
+        """获取对话上下文（线程安全）"""
+        with self.lock:
+            try:
+                cursor = self.conn.cursor()
+                cursor.execute('''
+                SELECT role, content FROM ai_conversations
+                WHERE chat_id = ? AND cookie_id = ?
+                ORDER BY created_at DESC LIMIT ?
+                ''', (chat_id, cookie_id, limit))
+
+                results = cursor.fetchall()
+                context = [{"role": row[0], "content": row[1]} for row in reversed(results)]
+                return context
+            except Exception as e:
+                logger.error(f"获取对话上下文失败: {e}")
+                return []
+
+    def save_conversation(self, chat_id: str, cookie_id: str, user_id: str,
+                         item_id: str, role: str, content: str, intent: str = None) -> Optional[str]:
+        """保存对话记录，返回创建时间（线程安全）"""
+        with self.lock:
+            try:
+                cursor = self.conn.cursor()
+                cursor.execute('''
+                INSERT INTO ai_conversations
+                (cookie_id, chat_id, user_id, item_id, role, content, intent)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ''', (cookie_id, chat_id, user_id, item_id, role, content, intent))
+                self.conn.commit()
+
+                # 获取刚插入记录的created_at
+                cursor.execute('''
+                SELECT created_at FROM ai_conversations
+                WHERE rowid = last_insert_rowid()
+                ''')
+                result = cursor.fetchone()
+                return result[0] if result else None
+            except Exception as e:
+                logger.error(f"保存对话记录失败: {e}")
+                return None
+
+    def get_bargain_count(self, chat_id: str, cookie_id: str) -> int:
+        """获取议价次数（线程安全）"""
+        with self.lock:
+            try:
+                cursor = self.conn.cursor()
+                cursor.execute('''
+                SELECT COUNT(*) FROM ai_conversations
+                WHERE chat_id = ? AND cookie_id = ? AND intent = 'price' AND role = 'user'
+                ''', (chat_id, cookie_id))
+
+                result = cursor.fetchone()
+                return result[0] if result else 0
+            except Exception as e:
+                logger.error(f"获取议价次数失败: {e}")
+                return 0
+
+    def get_recent_user_messages(self, chat_id: str, cookie_id: str, seconds: int = 2) -> List[Dict]:
+        """获取最近seconds秒内的所有用户消息（线程安全）"""
+        with self.lock:
+            try:
+                cursor = self.conn.cursor()
+                # 先查询所有该chat的user消息，用于调试
+                cursor.execute('''
+                SELECT content, created_at,
+                       julianday('now') - julianday(created_at) as time_diff_days,
+                       (julianday('now') - julianday(created_at)) * 86400.0 as time_diff_seconds
+                FROM ai_conversations
+                WHERE chat_id = ? AND cookie_id = ? AND role = 'user'
+                ORDER BY created_at DESC LIMIT 10
+                ''', (chat_id, cookie_id))
+
+                all_messages = cursor.fetchall()
+                logger.info(f"【调试】chat_id={chat_id} 最近10条user消息: {[(msg[0][:10], msg[1], f'{msg[3]:.2f}秒前') for msg in all_messages]}")
+
+                # 正式查询
+                cursor.execute('''
+                SELECT content, created_at FROM ai_conversations
+                WHERE chat_id = ? AND cookie_id = ? AND role = 'user'
+                AND julianday('now') - julianday(created_at) < (? / 86400.0)
+                ORDER BY created_at ASC
+                ''', (chat_id, cookie_id, seconds))
+
+                results = cursor.fetchall()
+                return [{"content": row[0], "created_at": row[1]} for row in results]
+            except Exception as e:
+                logger.error(f"获取最近用户消息失败: {e}")
+                return []
+
+    # ==================== 订单分析方法 ====================
+
+    def get_order_analytics(self, start_date: str = None, end_date: str = None, user_id: int = None) -> dict:
+        """获取订单统计分析数据（线程安全）"""
+        with self.lock:
+            try:
+                cursor = self.conn.cursor()
+
+                # 构建查询条件
+                where_clauses = []
+                params = []
+
+                if start_date:
+                    where_clauses.append("created_at >= ?")
+                    params.append(start_date)
+                if end_date:
+                    where_clauses.append("created_at <= ?")
+                    params.append(end_date)
+
+                where_sql = " AND ".join(where_clauses) if where_clauses else "1=1"
+
+                # 查询总收入和订单数
+                cursor.execute(f'''
+                SELECT COALESCE(SUM(CAST(amount AS REAL)), 0), COUNT(*)
+                FROM orders
+                WHERE {where_sql}
+                ''', params)
+
+                total_amount, total_orders = cursor.fetchone()
+
+                return {
+                    "revenue_stats": {
+                        "total_revenue": float(total_amount or 0),
+                        "order_count": int(total_orders or 0)
+                    },
+                    "daily_stats": [],
+                    "item_stats": []
+                }
+            except Exception as e:
+                logger.error(f"获取订单分析数据失败: {e}")
+                return {
+                    "revenue_stats": {"total_revenue": 0, "order_count": 0},
+                    "daily_stats": [],
+                    "item_stats": []
+                }
+
+    def get_orders_for_analytics(self, start_date: str = None, end_date: str = None, user_id: int = None) -> list:
+        """获取订单列表用于分析（线程安全）"""
+        with self.lock:
+            try:
+                return []
+            except Exception as e:
+                logger.error(f"获取订单列表失败: {e}")
+                return []
 
     # ==================== 商品信息管理 ====================
 

@@ -493,93 +493,20 @@ class AIReplyEngine:
     
     def get_conversation_context(self, chat_id: str, cookie_id: str, limit: int = 20) -> List[Dict]:
         """获取对话上下文"""
-        try:
-            with db_manager.lock:
-                cursor = db_manager.conn.cursor()
-                cursor.execute('''
-                SELECT role, content FROM ai_conversations 
-                WHERE chat_id = ? AND cookie_id = ? 
-                ORDER BY created_at DESC LIMIT ?
-                ''', (chat_id, cookie_id, limit))
-                
-                results = cursor.fetchall()
-                context = [{"role": row[0], "content": row[1]} for row in reversed(results)]
-                return context
-        except Exception as e:
-            logger.error(f"获取对话上下文失败: {e}")
-            return []
+        return db_manager.get_conversation_context(chat_id, cookie_id, limit)
     
-    def save_conversation(self, chat_id: str, cookie_id: str, user_id: str, 
+    def save_conversation(self, chat_id: str, cookie_id: str, user_id: str,
                          item_id: str, role: str, content: str, intent: str = None) -> Optional[str]:
         """保存对话记录，返回创建时间"""
-        try:
-            with db_manager.lock:
-                cursor = db_manager.conn.cursor()
-                cursor.execute('''
-                INSERT INTO ai_conversations 
-                (cookie_id, chat_id, user_id, item_id, role, content, intent)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                ''', (cookie_id, chat_id, user_id, item_id, role, content, intent))
-                db_manager.conn.commit()
-                
-                # 获取刚插入记录的created_at
-                cursor.execute('''
-                SELECT created_at FROM ai_conversations 
-                WHERE rowid = last_insert_rowid()
-                ''')
-                result = cursor.fetchone()
-                return result[0] if result else None
-        except Exception as e:
-            logger.error(f"保存对话记录失败: {e}")
-            return None
+        return db_manager.save_conversation(chat_id, cookie_id, user_id, item_id, role, content, intent)
     def get_bargain_count(self, chat_id: str, cookie_id: str) -> int:
         """获取议价次数"""
-        try:
-            with db_manager.lock:
-                cursor = db_manager.conn.cursor()
-                cursor.execute('''
-                SELECT COUNT(*) FROM ai_conversations 
-                WHERE chat_id = ? AND cookie_id = ? AND intent = 'price' AND role = 'user'
-                ''', (chat_id, cookie_id))
-                
-                result = cursor.fetchone()
-                return result[0] if result else 0
-        except Exception as e:
-            logger.error(f"获取议价次数失败: {e}")
-            return 0
-    
+        return db_manager.get_bargain_count(chat_id, cookie_id)
+
     def _get_recent_user_messages(self, chat_id: str, cookie_id: str, seconds: int = 2) -> List[Dict]:
         """获取最近seconds秒内的所有用户消息（包含内容和时间戳）"""
-        try:
-            with db_manager.lock:
-                cursor = db_manager.conn.cursor()
-                # 先查询所有该chat的user消息，用于调试
-                cursor.execute('''
-                SELECT content, created_at, 
-                       julianday('now') - julianday(created_at) as time_diff_days,
-                       (julianday('now') - julianday(created_at)) * 86400.0 as time_diff_seconds
-                FROM ai_conversations 
-                WHERE chat_id = ? AND cookie_id = ? AND role = 'user' 
-                ORDER BY created_at DESC LIMIT 10
-                ''', (chat_id, cookie_id))
-                
-                all_messages = cursor.fetchall()
-                logger.info(f"【调试】chat_id={chat_id} 最近10条user消息: {[(msg[0][:10], msg[1], f'{msg[3]:.2f}秒前') for msg in all_messages]}")
-                
-                # 正式查询
-                cursor.execute('''
-                SELECT content, created_at FROM ai_conversations 
-                WHERE chat_id = ? AND cookie_id = ? AND role = 'user' 
-                AND julianday('now') - julianday(created_at) < (? / 86400.0)
-                ORDER BY created_at ASC
-                ''', (chat_id, cookie_id, seconds))
-                
-                results = cursor.fetchall()
-                return [{"content": row[0], "created_at": row[1]} for row in results]
-        except Exception as e:
-            logger.error(f"获取最近用户消息列表失败: {e}")
-            return []
-    
+        return db_manager.get_recent_user_messages(chat_id, cookie_id, seconds)
+
     def increment_bargain_count(self, chat_id: str, cookie_id: str):
         """(此方法已废弃，通过 get_bargain_count 的 SQL 查询实现)"""
         pass

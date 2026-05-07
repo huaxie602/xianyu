@@ -69,8 +69,7 @@ def encrypt_value(plaintext: str) -> str:
         f = _get_fernet()
         return f.encrypt(plaintext.encode('utf-8')).decode('ascii')
     except Exception as e:
-        logger.warning(f"加密失败，数据将以明文存储: {e}")
-        return plaintext  # 降级：返回原文
+        raise RuntimeError(f"加密失败，拒绝存储明文: {e}") from e
 
 
 def decrypt_value(ciphertext: str) -> str:

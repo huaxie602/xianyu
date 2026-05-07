@@ -28,3 +28,6 @@ ALL_ROUTERS = [
     login_methods_router,
     analytics_router,
 ]
+
+# 调试：确认 analytics_router 已加载
+print(f"[DEBUG] Loaded {len(ALL_ROUTERS)} routers, analytics included: {analytics_router in ALL_ROUTERS}")
